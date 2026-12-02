@@ -18,6 +18,7 @@ public class EntityMapper {
         if (song == null) {
             return null;
         }
+        Integer duration = song.getDuration() != null ? song.getDuration() : 0;
         return SongResponse.builder()
                 .id(song.getId())
                 .title(song.getTitle())
@@ -27,8 +28,19 @@ public class EntityMapper {
                 .audioUrl(song.getAudioPath())
                 .coverUrl(song.getCoverPath())
                 .playCount(song.getPlayCount() != null ? song.getPlayCount() : 0L)
+                .duration(duration)
+                .formattedDuration(formatDuration(duration))
                 .uploadedAt(song.getUploadedAt())
                 .build();
+    }
+
+    private String formatDuration(int totalSeconds) {
+        if (totalSeconds <= 0) {
+            return "00:00";
+        }
+        int minutes = totalSeconds / 60;
+        int seconds = totalSeconds % 60;
+        return String.format("%02d:%02d", minutes, seconds);
     }
 
     public List<SongResponse> toSongResponseList(List<Song> songs) {

@@ -7,6 +7,7 @@ import com.ms.music_stream.exception.ResourceNotFoundException;
 import com.ms.music_stream.mapper.EntityMapper;
 import com.ms.music_stream.model.Song;
 import com.ms.music_stream.repository.SongRepository;
+import com.ms.music_stream.service.AudioMetadataService;
 import com.ms.music_stream.service.FileStorageService;
 import com.ms.music_stream.service.SongService;
 import org.springframework.core.io.Resource;
@@ -32,13 +33,16 @@ public class SongServiceImpl implements SongService {
 
     private final SongRepository songRepository;
     private final FileStorageService fileStorageService;
+    private final AudioMetadataService audioMetadataService;
     private final EntityMapper entityMapper;
 
     public SongServiceImpl(SongRepository songRepository,
                            FileStorageService fileStorageService,
+                           AudioMetadataService audioMetadataService,
                            EntityMapper entityMapper) {
         this.songRepository = songRepository;
         this.fileStorageService = fileStorageService;
+        this.audioMetadataService = audioMetadataService;
         this.entityMapper = entityMapper;
     }
 
@@ -75,19 +79,29 @@ public class SongServiceImpl implements SongService {
         }
 
         try {
+            AudioMetadataService.AudioMetadataInfo metadata = audioMetadataService.extractMetadata(effectiveAudioFile);
+
             String audioPath = fileStorageService.saveFile(effectiveAudioFile, "audio");
             String coverPath = null;
             if (effectiveCoverFile != null && !effectiveCoverFile.isEmpty()) {
                 coverPath = fileStorageService.saveFile(effectiveCoverFile, "covers");
+            } else if (metadata.getCoverBytes() != null && metadata.getCoverBytes().length > 0) {
+                coverPath = fileStorageService.saveCoverFromBytes(metadata.getCoverBytes(), metadata.getCoverMimeType());
             }
 
+            String title = resolveField(request.getTitle(), metadata.getTitle(), extractBaseFileName(originalFilename));
+            String artist = resolveField(request.getArtist(), metadata.getArtist(), "Unknown Artist");
+            String album = resolveField(request.getAlbum(), metadata.getAlbum(), null);
+            String genre = resolveField(request.getGenre(), metadata.getGenre(), null);
+
             Song song = new Song();
-            song.setTitle(request.getTitle());
-            song.setArtist(request.getArtist());
-            song.setAlbum(request.getAlbum());
-            song.setGenre(request.getGenre());
+            song.setTitle(title);
+            song.setArtist(artist);
+            song.setAlbum(album);
+            song.setGenre(genre);
             song.setAudioPath(audioPath);
             song.setCoverPath(coverPath);
+            song.setDuration(metadata.getDuration() != null ? metadata.getDuration() : 0);
             song.setPlayCount(0L);
 
             Song savedSong = songRepository.save(song);
@@ -95,6 +109,24 @@ public class SongServiceImpl implements SongService {
         } catch (IOException e) {
             throw new InvalidFileException("Lỗi lưu trữ tệp tin: " + e.getMessage(), e);
         }
+    }
+
+    private String resolveField(String requestVal, String metadataVal, String fallback) {
+        if (StringUtils.hasText(requestVal)) {
+            return requestVal.trim();
+        }
+        if (StringUtils.hasText(metadataVal)) {
+            return metadataVal.trim();
+        }
+        return fallback;
+    }
+
+    private String extractBaseFileName(String filename) {
+        if (!StringUtils.hasText(filename)) {
+            return "Untitled Song";
+        }
+        int dotIndex = filename.lastIndexOf('.');
+        return dotIndex > 0 ? filename.substring(0, dotIndex) : filename;
     }
 
     @Override

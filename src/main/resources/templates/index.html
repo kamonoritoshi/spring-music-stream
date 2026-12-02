@@ -481,12 +481,12 @@
                 <form id="uploadForm">
                     <div class="modal-body">
                         <div class="mb-3">
-                            <label class="form-label small text-secondary">Tiêu đề bài hát *</label>
-                            <input type="text" name="title" class="form-control bg-dark border-secondary text-light" required placeholder="vd: Nắng Ấm Xa Dần">
+                            <label class="form-label small text-secondary">Tiêu đề bài hát</label>
+                            <input type="text" name="title" class="form-control bg-dark border-secondary text-light" placeholder="Tự động đọc từ file nếu để trống">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-secondary">Nghệ sĩ *</label>
-                            <input type="text" name="artist" class="form-control bg-dark border-secondary text-light" required placeholder="vd: Sơn Tùng M-TP">
+                            <label class="form-label small text-secondary">Nghệ sĩ</label>
+                            <input type="text" name="artist" class="form-control bg-dark border-secondary text-light" placeholder="Tự động đọc từ file nếu để trống">
                         </div>
                         <div class="row g-2 mb-3">
                             <div class="col-md-6">
@@ -792,6 +792,8 @@
                     playlistOptions = '<li><a class="dropdown-item small text-warning" href="#" data-bs-toggle="modal" data-bs-target="#authModal">Đăng nhập để thêm</a></li>';
                 }
 
+                const durationDisplay = song.formattedDuration || (song.duration ? formatTime(song.duration) : '00:00');
+
                 col.innerHTML = `
                     <div class="song-card h-100 d-flex flex-direction-column flex-column" onclick="playSongById(${song.id})">
                         <div class="song-cover-wrapper">
@@ -805,6 +807,7 @@
                         <div class="mt-auto d-flex justify-content-between align-items-center">
                             <span class="text-secondary" style="font-size: 0.75rem;">
                                 <i class="bi bi-play-circle me-1"></i>${song.playCount || 0}
+                                <span class="ms-2"><i class="bi bi-clock me-1"></i>${durationDisplay}</span>
                             </span>
                             <div class="dropdown" onclick="event.stopPropagation()">
                                 <button class="btn btn-sm btn-link text-secondary p-0 text-decoration-none" data-bs-toggle="dropdown" title="Thêm vào Playlist">
@@ -914,6 +917,9 @@
             // Update bottom bar
             playerTitle.textContent = song.title;
             playerArtist.textContent = song.artist;
+            if (song.duration && song.duration > 0) {
+                durationText.textContent = song.formattedDuration || formatTime(song.duration);
+            }
             const cover = song.coverUrl || song.coverPath;
             if (cover) {
                 playerCover.src = cover;

@@ -55,4 +55,33 @@ public class FileStorageService {
         }
         return uploadRoot.resolve(relativeWebPath).normalize();
     }
+
+    public String saveCoverFromBytes(byte[] imageBytes, String mimeType) throws IOException {
+        if (imageBytes == null || imageBytes.length == 0) {
+            return null;
+        }
+
+        Path targetDir = uploadRoot.resolve("covers").normalize();
+        if (!Files.exists(targetDir)) {
+            Files.createDirectories(targetDir);
+        }
+
+        String extension = ".jpg";
+        if (mimeType != null) {
+            String lower = mimeType.toLowerCase();
+            if (lower.contains("png")) {
+                extension = ".png";
+            } else if (lower.contains("webp")) {
+                extension = ".webp";
+            } else if (lower.contains("gif")) {
+                extension = ".gif";
+            }
+        }
+
+        String uniqueFileName = UUID.randomUUID() + "_cover" + extension;
+        Path destination = targetDir.resolve(uniqueFileName).normalize();
+        Files.write(destination, imageBytes);
+
+        return "/uploads/covers/" + uniqueFileName;
+    }
 }

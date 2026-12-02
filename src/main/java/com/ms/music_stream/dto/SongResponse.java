@@ -20,6 +20,8 @@ public class SongResponse {
     private String audioUrl;
     private String coverUrl;
     private Long playCount;
+    private Integer duration;
+    private String formattedDuration;
     private LocalDateTime uploadedAt;
 
     // Backward-compatibility getters for frontend index.html

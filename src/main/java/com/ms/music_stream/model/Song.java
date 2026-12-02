@@ -39,6 +39,8 @@ public class Song {
     @Column(nullable = false)
     private Long playCount = 0L;
 
+    private Integer duration;
+
     @Column(nullable = false, updatable = false)
     private LocalDateTime uploadedAt;
 
