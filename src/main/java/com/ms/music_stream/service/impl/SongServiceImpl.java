@@ -8,40 +8,31 @@ import com.ms.music_stream.mapper.EntityMapper;
 import com.ms.music_stream.model.Song;
 import com.ms.music_stream.repository.SongRepository;
 import com.ms.music_stream.service.AudioMetadataService;
-import com.ms.music_stream.service.FileStorageService;
 import com.ms.music_stream.service.SongService;
-import org.springframework.core.io.Resource;
-import org.springframework.core.io.UrlResource;
-import org.springframework.core.io.support.ResourceRegion;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpRange;
-import org.springframework.http.MediaType;
-import org.springframework.http.MediaTypeFactory;
+import com.ms.music_stream.service.StorageService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Service
 public class SongServiceImpl implements SongService {
 
-    private static final long CHUNK_SIZE = 1024 * 1024; // 1MB
-
     private final SongRepository songRepository;
-    private final FileStorageService fileStorageService;
+    private final StorageService storageService;
     private final AudioMetadataService audioMetadataService;
     private final EntityMapper entityMapper;
 
     public SongServiceImpl(SongRepository songRepository,
-                           FileStorageService fileStorageService,
+                           StorageService storageService,
                            AudioMetadataService audioMetadataService,
                            EntityMapper entityMapper) {
         this.songRepository = songRepository;
-        this.fileStorageService = fileStorageService;
+        this.storageService = storageService;
         this.audioMetadataService = audioMetadataService;
         this.entityMapper = entityMapper;
     }
@@ -56,13 +47,14 @@ public class SongServiceImpl implements SongService {
         } else {
             songs = songRepository.findAllByOrderByUploadedAtDesc();
         }
-        return entityMapper.toSongResponseList(songs);
+        return songs.stream()
+                .map(this::mapWithPresignedUrls)
+                .collect(Collectors.toList());
     }
 
     @Override
     @Transactional
     public SongResponse uploadSong(SongUploadRequest request, MultipartFile audioFile, MultipartFile coverFile) {
-        // Fallback check if audioFile came via request DTO or parameter
         MultipartFile effectiveAudioFile = audioFile != null ? audioFile : request.getAudioFile();
         MultipartFile effectiveCoverFile = coverFile != null ? coverFile : request.getCoverFile();
 
@@ -81,12 +73,12 @@ public class SongServiceImpl implements SongService {
         try {
             AudioMetadataService.AudioMetadataInfo metadata = audioMetadataService.extractMetadata(effectiveAudioFile);
 
-            String audioPath = fileStorageService.saveFile(effectiveAudioFile, "audio");
-            String coverPath = null;
+            String audioObjectName = storageService.saveAudioFile(effectiveAudioFile);
+            String coverObjectName = null;
             if (effectiveCoverFile != null && !effectiveCoverFile.isEmpty()) {
-                coverPath = fileStorageService.saveFile(effectiveCoverFile, "covers");
+                coverObjectName = storageService.saveCoverFile(effectiveCoverFile);
             } else if (metadata.getCoverBytes() != null && metadata.getCoverBytes().length > 0) {
-                coverPath = fileStorageService.saveCoverFromBytes(metadata.getCoverBytes(), metadata.getCoverMimeType());
+                coverObjectName = storageService.saveCoverFromBytes(metadata.getCoverBytes(), metadata.getCoverMimeType());
             }
 
             String title = resolveField(request.getTitle(), metadata.getTitle(), extractBaseFileName(originalFilename));
@@ -99,16 +91,39 @@ public class SongServiceImpl implements SongService {
             song.setArtist(artist);
             song.setAlbum(album);
             song.setGenre(genre);
-            song.setAudioPath(audioPath);
-            song.setCoverPath(coverPath);
+            song.setAudioPath(audioObjectName);
+            song.setCoverPath(coverObjectName);
             song.setDuration(metadata.getDuration() != null ? metadata.getDuration() : 0);
             song.setPlayCount(0L);
 
             Song savedSong = songRepository.save(song);
-            return entityMapper.toSongResponse(savedSong);
+            return mapWithPresignedUrls(savedSong);
         } catch (IOException e) {
             throw new InvalidFileException("Lỗi lưu trữ tệp tin: " + e.getMessage(), e);
         }
+    }
+
+    @Override
+    @Transactional
+    public String getPresignedStreamUrl(Long songId) {
+        Song song = songRepository.findById(songId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài hát với id: " + songId));
+
+        song.setPlayCount(song.getPlayCount() == null ? 1L : song.getPlayCount() + 1L);
+        songRepository.save(song);
+
+        return storageService.generatePresignedAudioUrl(song.getAudioPath());
+    }
+
+    private SongResponse mapWithPresignedUrls(Song song) {
+        SongResponse response = entityMapper.toSongResponse(song);
+        if (StringUtils.hasText(song.getAudioPath())) {
+            response.setAudioUrl(storageService.generatePresignedAudioUrl(song.getAudioPath()));
+        }
+        if (StringUtils.hasText(song.getCoverPath())) {
+            response.setCoverUrl(storageService.getCoverUrl(song.getCoverPath()));
+        }
+        return response;
     }
 
     private String resolveField(String requestVal, String metadataVal, String fallback) {
@@ -127,51 +142,5 @@ public class SongServiceImpl implements SongService {
         }
         int dotIndex = filename.lastIndexOf('.');
         return dotIndex > 0 ? filename.substring(0, dotIndex) : filename;
-    }
-
-    @Override
-    @Transactional
-    public AudioStreamData getAudioStream(Long songId, HttpHeaders headers) {
-        Song song = songRepository.findById(songId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài hát với id: " + songId));
-
-        Path audioFilePath = fileStorageService.getFilePathFromRelativeWebPath(song.getAudioPath());
-
-        try {
-            Resource audioResource = new UrlResource(audioFilePath.toUri());
-            if (!audioResource.exists() || !audioResource.isReadable()) {
-                throw new ResourceNotFoundException("Tệp âm thanh không tồn tại trên hệ thống lưu trữ");
-            }
-
-            long contentLength = audioResource.contentLength();
-            List<HttpRange> ranges = headers.getRange();
-
-            ResourceRegion region;
-            if (!ranges.isEmpty()) {
-                HttpRange range = ranges.get(0);
-                long start = range.getRangeStart(contentLength);
-                long end = range.getRangeEnd(contentLength);
-                long rangeLength = Math.min(CHUNK_SIZE, end - start + 1);
-
-                if (start == 0) {
-                    song.setPlayCount(song.getPlayCount() == null ? 1L : song.getPlayCount() + 1L);
-                    songRepository.save(song);
-                }
-
-                region = new ResourceRegion(audioResource, start, rangeLength);
-            } else {
-                long rangeLength = Math.min(CHUNK_SIZE, contentLength);
-                song.setPlayCount(song.getPlayCount() == null ? 1L : song.getPlayCount() + 1L);
-                songRepository.save(song);
-                region = new ResourceRegion(audioResource, 0, rangeLength);
-            }
-
-            MediaType mediaType = MediaTypeFactory.getMediaType(audioResource)
-                    .orElse(MediaType.parseMediaType("audio/mpeg"));
-
-            return new AudioStreamData(region, mediaType, audioResource);
-        } catch (IOException e) {
-            throw new InvalidFileException("Lỗi đọc tệp tin âm thanh", e);
-        }
     }
 }

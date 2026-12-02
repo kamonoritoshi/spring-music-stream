@@ -4,13 +4,12 @@ import com.ms.music_stream.dto.SongResponse;
 import com.ms.music_stream.dto.SongUploadRequest;
 import com.ms.music_stream.service.SongService;
 import jakarta.validation.Valid;
-import org.springframework.core.io.support.ResourceRegion;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.net.URI;
 import java.util.List;
 
 @RestController
@@ -40,15 +39,10 @@ public class SongApiController {
     }
 
     @GetMapping("/stream/{id}")
-    public ResponseEntity<ResourceRegion> streamAudio(
-            @PathVariable Long id,
-            @RequestHeader HttpHeaders headers) {
-
-        SongService.AudioStreamData streamData = songService.getAudioStream(id, headers);
-
-        return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
-                .contentType(streamData.mediaType())
-                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
-                .body(streamData.region());
+    public ResponseEntity<Void> streamAudio(@PathVariable Long id) {
+        String presignedUrl = songService.getPresignedStreamUrl(id);
+        return ResponseEntity.status(HttpStatus.FOUND)
+                .location(URI.create(presignedUrl))
+                .build();
     }
 }
